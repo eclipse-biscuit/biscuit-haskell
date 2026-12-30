@@ -140,7 +140,7 @@ import           Language.Haskell.TH.Syntax
 import           Numeric.Natural            (Natural)
 import           Validation                 (Validation (..), failure)
 
-import           Auth.Biscuit.Crypto        (PublicKey, pkBytes)
+import           Auth.Biscuit.Crypto        (PublicKey, renderPublicKey)
 import           Auth.Biscuit.Utils         (encodeHex)
 
 data IsWithinSet = NotWithinSet | WithinSet
@@ -1002,7 +1002,7 @@ renderRuleScope =
   let renderScopeElem = \case
         OnlyAuthority -> "authority"
         Previous      -> "previous"
-        BlockId bs    -> "ed25519/" <> encodeHex (pkBytes bs)
+        BlockId bs    -> renderPublicKey bs
    in intercalate ", " . Set.toList . Set.map renderScopeElem
 
 renderBlock :: Block -> Text

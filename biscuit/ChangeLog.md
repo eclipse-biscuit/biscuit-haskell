@@ -1,5 +1,20 @@
 # Changelog for biscuit-haskell
 
+## Unreleased (0.6.0.0)
+
+- secp256r1 (ECDSA P-256) signatures support, for root keys, block keys and
+  third-party keys. Signatures use deterministic nonces (RFC 6979).
+  secp384r1 is not supported yet.
+- `newSecretWith`, `getPublicKeyAlgorithm`, `mkBiscuitWithAlgorithm`,
+  `addBlockWithAlgorithm`, `addSignedBlockWithAlgorithm` and
+  `applyThirdPartyBlockWithAlgorithm` allow choosing the signature algorithm.
+  Ephemeral block keys still default to Ed25519.
+- breaking: `parsePublicKeyHex`, `parseSecretKeyHex`, `serializePublicKeyHex`
+  and `serializeSecretKeyHex` use the algorithm-prefixed format
+  (`ed25519/<hex>`, `secp256r1-private/<hex>`, …), as used in datalog and by
+  other biscuit implementations
+- breaking: `parsePublicKey` and `parseSecretKey` take the signature algorithm
+
 ## 0.5.0.0
 
 - biscuit v3.3 support

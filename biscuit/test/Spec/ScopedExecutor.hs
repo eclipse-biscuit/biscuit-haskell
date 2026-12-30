@@ -144,7 +144,7 @@ block2OnlySeesAuthorityAndAuthorizer = testCase "Arbitrary blocks only see previ
 
 thirdPartyBlocks :: TestTree
 thirdPartyBlocks = testCase "Third party blocks are correctly scoped" $ do
-    (sk1, pkOne) <- (id &&& toPublic) <$> generateSecretKey
+    (sk1, pkOne) <- (id &&& toPublic) <$> generateSecretKey Ed25519
     let authority =
           [block|
             user(1234);

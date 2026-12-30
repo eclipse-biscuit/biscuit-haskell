@@ -29,11 +29,11 @@ import           Auth.Biscuit.Datalog.Parser (Parser, authorizerParser,
                                               run)
 
 pk1, pk2, pk3, pk4, pk5 :: PublicKey
-pk1 = fromJust $ parsePublicKeyHex "a1b712761c609039f878edad694d762652f1548a68acccc96735b3196a240e8b"
-pk2 = fromJust $ parsePublicKeyHex "b82c748be51784a58496675752e04cc48009a7e78bcfae8cad51fba959102af1"
-pk3 = fromJust $ parsePublicKeyHex "083aae4ba29a9a3781cdee7a800f4f8ab90591f65ca983fc429687628311aedd"
-pk4 = fromJust $ parsePublicKeyHex "c6864578bc03596d52878bd70025ec966c95c60727cb6573198453e82132510d"
-pk5 = fromJust $ parsePublicKeyHex "a0d3dc7ab62a0a2732ba267e0d57894170458ec1659ca1226240b99764554a2e"
+pk1 = fromJust $ parsePublicKeyHex "ed25519/a1b712761c609039f878edad694d762652f1548a68acccc96735b3196a240e8b"
+pk2 = fromJust $ parsePublicKeyHex "ed25519/b82c748be51784a58496675752e04cc48009a7e78bcfae8cad51fba959102af1"
+pk3 = fromJust $ parsePublicKeyHex "ed25519/083aae4ba29a9a3781cdee7a800f4f8ab90591f65ca983fc429687628311aedd"
+pk4 = fromJust $ parsePublicKeyHex "ed25519/c6864578bc03596d52878bd70025ec966c95c60727cb6573198453e82132510d"
+pk5 = fromJust $ parsePublicKeyHex "ed25519/a0d3dc7ab62a0a2732ba267e0d57894170458ec1659ca1226240b99764554a2e"
 
 runWithNoParams :: Parser a
                 -> (a -> Validation (NonEmpty Text) b)
@@ -83,6 +83,7 @@ specs = testGroup "datalog parser"
   , constrainedRuleOrdering
   , ruleVariables
   , ruleWithScopeParsing
+  , ruleWithPublicKeyScopes
   , checkParsing
   , policyParsing
   , authorizerParsing
@@ -463,6 +464,26 @@ ruleWithScopeParsing = testCase "Parse constained rule with scope annotation" $
                     (EValue $ Variable "0")
                     (EValue $ LDate $ read "2019-12-04 09:46:41 UTC")
                 ] [Previous])
+
+ruleWithPublicKeyScopes :: TestTree
+ruleWithPublicKeyScopes = testGroup "Public key scope annotations"
+  [ testCase "secp256r1 public key" $ do
+      let p256Pk = fromJust $ parsePublicKeyHex "secp256r1/03b6d94743381d3452f11a1aec8d73b0a899827d48be2e4387112e4d2faacfcc29"
+          rule = "head(true) <- tail(true) trusting secp256r1/03b6d94743381d3452f11a1aec8d73b0a899827d48be2e4387112e4d2faacfcc29, ed25519/a1b712761c609039f878edad694d762652f1548a68acccc96735b3196a240e8b"
+          parsed = parseRule rule
+      parsed @?=
+        Right (Rule (Predicate "head" [LBool True])
+                    [Predicate "tail" [LBool True]]
+                    []
+                    (Set.fromList [BlockId p256Pk, BlockId pk1]))
+      (parseRule . renderRule =<< parsed) @?= parsed
+  , testCase "Invalid secp256r1 public key" $
+      assertBool "invalid point" $ isLeft $
+        parseRule "head(true) <- tail(true) trusting secp256r1/04b6d94743381d3452f11a1aec8d73b0a899827d48be2e4387112e4d2faacfcc29"
+  , testCase "secp384r1 public keys are not supported" $
+      assertBool "unsupported algorithm" $ isLeft $
+        parseRule "head(true) <- tail(true) trusting secp384r1/03e7b0eed61a44c7ae5f0172bbac42ba93b65a010d42afde537f91874e1c5f2f0292265a65c663ad27ea1463004aeafb16"
+  ]
 
 checkParsing :: TestTree
 checkParsing = testGroup "check blocks"

@@ -15,9 +15,12 @@ module Auth.Biscuit
   -- * Creating key pairs
   -- $keypairs
     newSecret
+  , newSecretWith
   , toPublic
   , SecretKey
   , PublicKey
+  , Algorithm (..)
+  , getPublicKeyAlgorithm
 
   -- ** Parsing and serializing key pairs
   , serializeSecretKeyHex
@@ -33,6 +36,7 @@ module Auth.Biscuit
   -- $biscuitBlocks
   , mkBiscuit
   , mkBiscuitWith
+  , mkBiscuitWithAlgorithm
   , block
   , blockContext
   , Biscuit
@@ -58,14 +62,17 @@ module Auth.Biscuit
   -- ** Attenuating biscuits
   -- $attenuatingBiscuits
   , addBlock
+  , addBlockWithAlgorithm
   -- ** Third-party blocks
   -- $thirdPartyBlocks
   , addSignedBlock
+  , addSignedBlockWithAlgorithm
   , mkThirdPartyBlockReq
   , mkThirdPartyBlockReqB64
   , mkThirdPartyBlock
   , mkThirdPartyBlockB64
   , applyThirdPartyBlock
+  , applyThirdPartyBlockWithAlgorithm
   , applyThirdPartyBlockB64
   -- ** Sealing biscuits
   -- $sealedBiscuits
@@ -107,7 +114,6 @@ module Auth.Biscuit
   , getVerifiedBiscuitPublicKey
   ) where
 
-import           Control.Monad                       ((<=<))
 import           Control.Monad.Identity              (runIdentity)
 import qualified Data.Base64.Types                   as B64 (extractBase64)
 import           Data.Bifunctor                      (first)
@@ -118,11 +124,16 @@ import           Data.Set                            (Set)
 import qualified Data.Set                            as Set
 import           Data.Text                           (Text, unpack)
 
-import           Auth.Biscuit.Crypto                 (PublicKey, SecretKey,
+import           Auth.Biscuit.Crypto                 (Algorithm (..),
+                                                      PublicKey, SecretKey,
                                                       generateSecretKey,
-                                                      pkBytes,
-                                                      readEd25519PublicKey,
-                                                      readEd25519SecretKey,
+                                                      parsePublicKeyText,
+                                                      parseSecretKeyText,
+                                                      pkAlgorithm, pkBytes,
+                                                      readPublicKey,
+                                                      readSecretKey,
+                                                      serializePublicKeyText,
+                                                      serializeSecretKeyText,
                                                       skBytes, toPublic)
 import           Auth.Biscuit.Datalog.AST            (Authorizer, Block,
                                                       FromValue (..), Term,
@@ -148,8 +159,11 @@ import           Auth.Biscuit.Token                  (AuthorizedBiscuit (..),
                                                       ParseError (..),
                                                       ParserConfig (..), Sealed,
                                                       Unverified, Verified,
-                                                      addBlock, addSignedBlock,
+                                                      addBlock, addBlockWithAlgorithm,
+                                                      addSignedBlock,
+                                                      addSignedBlockWithAlgorithm,
                                                       applyThirdPartyBlock,
+                                                      applyThirdPartyBlockWithAlgorithm,
                                                       asOpen, asSealed,
                                                       authorizeBiscuit,
                                                       authorizeBiscuitWithLimits,
@@ -158,6 +172,7 @@ import           Auth.Biscuit.Token                  (AuthorizedBiscuit (..),
                                                       getRevocationIds,
                                                       getVerifiedBiscuitPublicKey,
                                                       mkBiscuit, mkBiscuitWith,
+                                                      mkBiscuitWithAlgorithm,
                                                       mkThirdPartyBlock,
                                                       mkThirdPartyBlockReq,
                                                       parseBiscuitUnverified,
@@ -165,7 +180,7 @@ import           Auth.Biscuit.Token                  (AuthorizedBiscuit (..),
                                                       queryAuthorizerFacts,
                                                       queryRawBiscuitFacts,
                                                       seal, serializeBiscuit)
-import           Auth.Biscuit.Utils                  (decodeHex, encodeHex')
+import           Auth.Biscuit.Utils                  (decodeHex)
 import qualified Data.Text                           as Text
 
 
@@ -266,9 +281,17 @@ fromHex = either (fail . Text.unpack) pure . decodeHex
 -- is called a key pair, but since a public key can be deterministically computed from a
 -- private key, owning a private key is the same as owning a key pair.
 
--- | Generate a new random 'SecretKey'
+-- | Generate a new random Ed25519 'SecretKey'
 newSecret :: IO SecretKey
-newSecret = generateSecretKey
+newSecret = generateSecretKey Ed25519
+
+-- | Generate a new random 'SecretKey' for the given signature algorithm
+newSecretWith :: Algorithm -> IO SecretKey
+newSecretWith = generateSecretKey
+
+-- | Get the signature algorithm of a 'PublicKey'
+getPublicKeyAlgorithm :: PublicKey -> Algorithm
+getPublicKeyAlgorithm = pkAlgorithm
 
 -- | Serialize a 'SecretKey' to raw bytes, without any encoding
 serializeSecretKey :: SecretKey -> ByteString
@@ -278,29 +301,33 @@ serializeSecretKey = skBytes
 serializePublicKey :: PublicKey -> ByteString
 serializePublicKey = pkBytes
 
--- | Serialize a 'SecretKey' to a hex-encoded bytestring
+-- | Serialize a 'SecretKey' to a hex-encoded bytestring, prefixed with the
+-- algorithm (eg. @ed25519-private/00ff99@)
 serializeSecretKeyHex :: SecretKey -> ByteString
-serializeSecretKeyHex = encodeHex' . skBytes
+serializeSecretKeyHex = serializeSecretKeyText
 
--- | Serialize a 'PublicKey' to a hex-encoded bytestring
+-- | Serialize a 'PublicKey' to a hex-encoded bytestring, prefixed with the
+-- algorithm (eg. @ed25519/00ff99@)
 serializePublicKeyHex :: PublicKey -> ByteString
-serializePublicKeyHex = encodeHex' . pkBytes
+serializePublicKeyHex = serializePublicKeyText
 
 -- | Read a 'SecretKey' from raw bytes
-parseSecretKey :: ByteString -> Maybe SecretKey
-parseSecretKey = readEd25519SecretKey
+parseSecretKey :: Algorithm -> ByteString -> Maybe SecretKey
+parseSecretKey = readSecretKey
 
--- | Read a 'SecretKey' from an hex bytestring
+-- | Read a 'SecretKey' from an hex bytestring, prefixed with the algorithm
+-- (eg. @ed25519-private/00ff99@)
 parseSecretKeyHex :: ByteString -> Maybe SecretKey
-parseSecretKeyHex = parseSecretKey <=< fromHex
+parseSecretKeyHex = parseSecretKeyText
 
 -- | Read a 'PublicKey' from raw bytes
-parsePublicKey :: ByteString -> Maybe PublicKey
-parsePublicKey = readEd25519PublicKey
+parsePublicKey :: Algorithm -> ByteString -> Maybe PublicKey
+parsePublicKey = readPublicKey
 
--- | Read a 'PublicKey' from an hex bytestring
+-- | Read a 'PublicKey' from an hex bytestring, prefixed with the algorithm
+-- (eg. @ed25519/00ff99@)
 parsePublicKeyHex :: ByteString -> Maybe PublicKey
-parsePublicKeyHex = parsePublicKey <=< fromHex
+parsePublicKeyHex = parsePublicKeyText
 
 -- | Parse a biscuit from a raw bytestring. If you want to parse
 -- from a URL-compatible base 64 bytestring, consider using `parseB64`

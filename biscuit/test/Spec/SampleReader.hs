@@ -64,22 +64,22 @@ getBlocks = fmap getB . blocks
 instance FromJSON SecretKey where
   parseJSON = withText "Ed25519 secret key" $ \t -> do
     let bs = encodeUtf8 t
-        res = parseSecretKeyHex bs
+        res = parseSecretKey Ed25519 =<< fromHex bs
         notSk = typeMismatch "Ed25519 secret key" (String t)
     maybe notSk pure res
 
 instance ToJSON SecretKey where
-  toJSON = toJSON . decodeUtf8 . serializeSecretKeyHex
+  toJSON = toJSON . encodeHex . serializeSecretKey
 
 instance FromJSON PublicKey where
   parseJSON = withText "Ed25519 public key" $ \t -> do
     let bs = encodeUtf8 t
-        res = parsePublicKeyHex bs
+        res = parsePublicKey Ed25519 =<< fromHex bs
         notPk = typeMismatch "Ed25519 public key" (String t)
     maybe notPk pure res
 
 instance ToJSON PublicKey where
-  toJSON = toJSON . decodeUtf8 . serializePublicKeyHex
+  toJSON = toJSON . encodeHex . serializePublicKey
 
 instance FromJSON Authorizer where
   parseJSON = withText "authorizer" $ \t -> do
@@ -230,7 +230,6 @@ processTestCase :: (String -> IO ())
                 -> Assertion
 processTestCase step rootPk TestCase{..}
   | fst filename == "test018_unbound_variables_in_rule.bc" = step "Skipping for now (unbound variables are now caught before evaluation)"
-  | fst filename `elem` ["test036_secp256r1.bc", "test037_secp256r1_third_party.bc"] = step "Skipping for now (not supported yet)"
   | otherwise = do
     step "Parsing "
     let vList = Map.toList validations

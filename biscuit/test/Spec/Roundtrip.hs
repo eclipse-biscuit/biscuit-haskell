@@ -23,42 +23,54 @@ import           Auth.Biscuit.Crypto
 import           Auth.Biscuit.Token
 
 specs :: TestTree
-specs = testGroup "Serde roundtrips"
-  [ testGroup "Raw serde"
-      [ singleBlock    (serialize, parse)
-      , multipleBlocks (serialize, parse)
-      , thirdPartyBlocks (serialize, parse)
+specs = testGroup "Serde roundtrips" $
+  [ testGroup (show rootAlg <> " root and external keys, " <> show nextAlg <> " next keys")
+      [ testGroup "Raw serde"
+          [ singleBlock    algs (serialize, parse)
+          , multipleBlocks algs (serialize, parse)
+          , thirdPartyBlocks algs (serialize, parse)
+          ]
+      , testGroup "B64 serde"
+          [ singleBlock    algs (serializeB64, parseB64)
+          , multipleBlocks algs (serializeB64, parseB64)
+          ]
       ]
-  , testGroup "B64 serde"
-      [ singleBlock    (serializeB64, parseB64)
-      , multipleBlocks (serializeB64, parseB64)
+  | rootAlg <- [minBound .. maxBound]
+  , nextAlg <- [minBound .. maxBound]
+  , let algs = (rootAlg, nextAlg)
+  ] <>
+  [ testGroup "Keys serde"
+      [ secret alg
+      , public alg
       ]
-  , testGroup "Keys serde"
-      [ secret
-      , public
-      ]
+  | alg <- [minBound .. maxBound]
   ]
+
+-- | Root (and external) keys algorithm, and next keys algorithm
+type Algs = (Algorithm, Algorithm)
 
 type Roundtrip = ( Biscuit Open Verified -> ByteString
                  , PublicKey -> ByteString -> Either ParseError (Biscuit OpenOrSealed Verified)
                  )
 
-roundtrip :: Roundtrip
+roundtrip :: Algs
+          -> Roundtrip
           -> NonEmpty Block
           -> Assertion
-roundtrip r bs = roundtrip' r $ (Nothing,) <$> bs
+roundtrip algs r bs = roundtrip' algs r $ (Nothing,) <$> bs
 
-roundtrip' :: Roundtrip
+roundtrip' :: Algs
+           -> Roundtrip
            -> NonEmpty (Maybe SecretKey, Block)
            -> Assertion
-roundtrip' (s,p) i@(authority' :| blocks') = do
+roundtrip' (rootAlg, nextAlg) (s,p) i@(authority' :| blocks') = do
   let addBlocks bs biscuit = case bs of
-        ((Just sk, b):rest) -> addBlocks rest =<< addSignedBlock sk b biscuit
-        ((Nothing, b):rest) -> addBlocks rest =<< addBlock b biscuit
+        ((Just sk, b):rest) -> addBlocks rest =<< addSignedBlockWithAlgorithm nextAlg sk b biscuit
+        ((Nothing, b):rest) -> addBlocks rest =<< addBlockWithAlgorithm nextAlg b biscuit
         []                  -> pure biscuit
-  sk <- generateSecretKey
+  sk <- generateSecretKey rootAlg
   let pk = toPublic sk
-  init' <- mkBiscuitWith (Just 1) sk (snd authority')
+  init' <- mkBiscuitWithAlgorithm nextAlg (Just 1) sk (snd authority')
   final <- addBlocks blocks' init'
   let serialized = s final
       parsed = p pk serialized
@@ -67,27 +79,28 @@ roundtrip' (s,p) i@(authority' :| blocks') = do
   getBlocks <$> parsed @?= Right (snd <$> i)
   rootKeyId <$> parsed @?= Right (Just 1)
 
-roundtrip'' :: Bool
+roundtrip'' :: Algs
+            -> Bool
             -> Roundtrip
             -> NonEmpty (Maybe SecretKey, Block)
             -> Assertion
-roundtrip'' direct (s,p) i@(authority' :| blocks') = do
+roundtrip'' (rootAlg, nextAlg) direct (s,p) i@(authority' :| blocks') = do
   let addSignedBlock' :: SecretKey -> Block -> Biscuit Open check -> IO (Biscuit Open check)
       addSignedBlock' sk block biscuit = do
         if direct
           then
-            addSignedBlock sk block biscuit
+            addSignedBlockWithAlgorithm nextAlg sk block biscuit
           else do
             let req = mkThirdPartyBlockReq biscuit
             thirdPartyBlock <- either (fail . ("req " <>)) pure $ mkThirdPartyBlock sk req block
-            either (fail . ("apply " <>)) id $ applyThirdPartyBlock biscuit thirdPartyBlock
+            either (fail . ("apply " <>)) id $ applyThirdPartyBlockWithAlgorithm nextAlg biscuit thirdPartyBlock
       addBlocks bs biscuit = case bs of
         ((Just sk, b):rest) -> addBlocks rest =<< addSignedBlock' sk b biscuit
-        ((Nothing, b):rest) -> addBlocks rest =<< addBlock b biscuit
+        ((Nothing, b):rest) -> addBlocks rest =<< addBlockWithAlgorithm nextAlg b biscuit
         []                  -> pure biscuit
-  sk <- generateSecretKey
+  sk <- generateSecretKey rootAlg
   let pk = toPublic sk
-  init' <- mkBiscuitWith (Just 1) sk (snd authority')
+  init' <- mkBiscuitWithAlgorithm nextAlg (Just 1) sk (snd authority')
   final <- addBlocks blocks' init'
   let serialized = s final
       parsed = p pk serialized
@@ -96,16 +109,16 @@ roundtrip'' direct (s,p) i@(authority' :| blocks') = do
   getBlocks <$> parsed @?= Right (snd <$> i)
   rootKeyId <$> parsed @?= Right (Just 1)
 
-singleBlock :: Roundtrip -> TestTree
-singleBlock r = testCase "Single block" $ roundtrip r $ pure
+singleBlock :: Algs -> Roundtrip -> TestTree
+singleBlock algs r = testCase "Single block" $ roundtrip algs r $ pure
   [block|
     right("file1", "read");
     right("file2", "read");
     right("file1", "write");
   |]
 
-multipleBlocks :: Roundtrip -> TestTree
-multipleBlocks r = testCase "Multiple block" $ roundtrip r $
+multipleBlocks :: Algs -> Roundtrip -> TestTree
+multipleBlocks algs r = testCase "Multiple block" $ roundtrip algs r $
     [block|
       right("file1", "read");
       right("file2", "read");
@@ -159,12 +172,12 @@ multipleBlocks r = testCase "Multiple block" $ roundtrip r $
     |]
   ]
 
-thirdPartyBlocks :: Roundtrip -> TestTree
-thirdPartyBlocks r =
+thirdPartyBlocks :: Algs -> Roundtrip -> TestTree
+thirdPartyBlocks algs@(rootAlg, _) r =
   let mkBlocks = do
-        (sk1, pkOne) <- (id &&& toPublic) <$> generateSecretKey
-        (sk2, pkTwo) <- (id &&& toPublic) <$> generateSecretKey
-        (sk3, pkThree) <- (id &&& toPublic) <$> generateSecretKey
+        (sk1, pkOne) <- (id &&& toPublic) <$> generateSecretKey rootAlg
+        (sk2, pkTwo) <- (id &&& toPublic) <$> generateSecretKey rootAlg
+        (sk3, pkThree) <- (id &&& toPublic) <$> generateSecretKey rootAlg
         pure $ (Nothing, [block|
                    query("authority");
                    right("file1", "read");
@@ -189,26 +202,27 @@ thirdPartyBlocks r =
                  |])
                ]
    in testGroup "Third party blocks"
-        [ testCase "Direct append" $ roundtrip'' True r =<< mkBlocks
-        , testCase "Indirect append" $ roundtrip'' False r =<< mkBlocks
+        [ testCase "Direct append" $ roundtrip'' algs True r =<< mkBlocks
+        , testCase "Indirect append" $ roundtrip'' algs False r =<< mkBlocks
         ]
 
-secret :: TestTree
-secret = testGroup "Secret key serde"
+secret :: Algorithm -> TestTree
+secret alg = testGroup ("Secret key serde (" <> show alg <> ")")
   [ testCase "Raw bytes" $ do
-      sk <- newSecret
-      parseSecretKey (serializeSecretKey sk) @?= Just sk
+      sk <- newSecretWith alg
+      parseSecretKey alg (serializeSecretKey sk) @?= Just sk
   , testCase "Hex encoding" $ do
-      sk <- newSecret
+      sk <- newSecretWith alg
       parseSecretKeyHex (serializeSecretKeyHex sk) @?= Just sk
   ]
 
-public :: TestTree
-public = testGroup "Public key serde"
+public :: Algorithm -> TestTree
+public alg = testGroup ("Public key serde (" <> show alg <> ")")
   [ testCase "Raw bytes" $ do
-      pk <- toPublic <$> newSecret
-      parsePublicKey (serializePublicKey pk) @?= Just pk
+      pk <- toPublic <$> newSecretWith alg
+      parsePublicKey alg (serializePublicKey pk) @?= Just pk
+      getPublicKeyAlgorithm pk @?= alg
   , testCase "Hex encoding" $ do
-      pk <- toPublic <$> newSecret
+      pk <- toPublic <$> newSecretWith alg
       parsePublicKeyHex (serializePublicKeyHex pk) @?= Just pk
   ]

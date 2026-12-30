@@ -26,10 +26,10 @@ import           Test.Hspec                     (around, describe, hspec, it,
                                                  shouldBe)
 
 secretKey :: SecretKey
-secretKey = fromMaybe (error "Failed parsing secret key") $ parseSecretKeyHex "ac40d48ac474b6d41a58cbb91facc6317e32afdc21edfe23b9967e9d07c039be"
+secretKey = fromMaybe (error "Failed parsing secret key") $ parseSecretKeyHex "ed25519-private/ac40d48ac474b6d41a58cbb91facc6317e32afdc21edfe23b9967e9d07c039be"
 
 otherSecretKey :: SecretKey
-otherSecretKey = fromMaybe (error "Failed parsing secret key") $ parseSecretKeyHex "1b53545e9ca6d1368bb222cb4c2183aac3304d8a3d0fea53173bca82f57b95a8"
+otherSecretKey = fromMaybe (error "Failed parsing secret key") $ parseSecretKeyHex "ed25519-private/1b53545e9ca6d1368bb222cb4c2183aac3304d8a3d0fea53173bca82f57b95a8"
 
 app :: Application
 app =

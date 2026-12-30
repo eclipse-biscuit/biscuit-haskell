@@ -92,7 +92,7 @@ data SignedBlock = SignedBlock
   deriving (Generic, Show)
   deriving anyclass (Decode, Encode)
 
-data Algorithm = Ed25519
+data Algorithm = Ed25519 | SECP256R1 | SECP384R1
   deriving stock (Show, Enum, Bounded)
 
 data PublicKey = PublicKey

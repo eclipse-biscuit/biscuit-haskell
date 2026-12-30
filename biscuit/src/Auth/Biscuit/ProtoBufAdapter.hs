@@ -56,11 +56,9 @@ buildSymbolTable existingSymbols block =
    in addSymbols existingSymbols allSymbols allKeys
 
 pbToPublicKey :: PB.PublicKey -> Either String Crypto.PublicKey
-pbToPublicKey PB.PublicKey{..} =
-  let keyBytes = PB.getField key
-      parseKey = Crypto.readEd25519PublicKey
-   in case PB.getField algorithm of
-        PB.Ed25519 -> maybeToRight "Invalid ed25519 public key" $ parseKey keyBytes
+pbToPublicKey PB.PublicKey{..} = do
+  alg <- Crypto.algorithmFromPb $ PB.getField algorithm
+  maybeToRight "Invalid public key" $ Crypto.readPublicKey alg $ PB.getField key
 
 pbToOptionalSignature :: PB.ExternalSig -> Either String (Crypto.Signature, Crypto.PublicKey)
 pbToOptionalSignature PB.ExternalSig{..} = do
@@ -84,7 +82,7 @@ pbToSignedBlock PB.SignedBlock{..} = do
 
 publicKeyToPb :: Crypto.PublicKey -> PB.PublicKey
 publicKeyToPb pk = PB.PublicKey
-  { algorithm = PB.putField PB.Ed25519
+  { algorithm = PB.putField $ Crypto.algorithmToPb $ Crypto.pkAlgorithm pk
   , key = PB.putField $ Crypto.pkBytes pk
   }
 
@@ -103,9 +101,10 @@ signedBlockToPb (block, sig, pk, eSig, sigVersion) = PB.SignedBlock
   , version = PB.putField $ fromIntegral <$> sigVersion
   }
 
-pbToProof :: PB.Proof -> Either String (Either Crypto.Signature Crypto.SecretKey)
-pbToProof (PB.ProofSignature rawSig) = Left  <$> Right (Crypto.signature $ PB.getField rawSig)
-pbToProof (PB.ProofSecret    rawPk)  = Right <$> maybeToRight "Invalid public key proof" (Crypto.readEd25519SecretKey $ PB.getField rawPk)
+-- | The algorithm of the secret key is the algorithm of the last block's next key
+pbToProof :: Crypto.Algorithm -> PB.Proof -> Either String (Either Crypto.Signature Crypto.SecretKey)
+pbToProof _   (PB.ProofSignature rawSig) = Left  <$> Right (Crypto.signature $ PB.getField rawSig)
+pbToProof alg (PB.ProofSecret    rawPk)  = Right <$> maybeToRight "Invalid public key proof" (Crypto.readSecretKey alg $ PB.getField rawPk)
 
 pbToBlock :: Maybe Crypto.PublicKey -> PB.Block -> StateT Symbols (Either String) Block
 pbToBlock ePk PB.Block{..} = do

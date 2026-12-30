@@ -35,8 +35,11 @@ module Auth.Biscuit.Token
   , Unverified
   , mkBiscuit
   , mkBiscuitWith
+  , mkBiscuitWithAlgorithm
   , addBlock
+  , addBlockWithAlgorithm
   , addSignedBlock
+  , addSignedBlockWithAlgorithm
   , BiscuitEncoding (..)
   , ParserConfig (..)
   , parseBiscuitWith
@@ -58,6 +61,7 @@ module Auth.Biscuit.Token
   , mkThirdPartyBlockReq
   , mkThirdPartyBlock
   , applyThirdPartyBlock
+  , applyThirdPartyBlockWithAlgorithm
   ) where
 
 import           Control.Monad                       (join, unless, when)
@@ -71,7 +75,8 @@ import qualified Data.List.NonEmpty                  as NE
 import           Data.Set                            (Set)
 import qualified Data.Set                            as Set
 
-import           Auth.Biscuit.Crypto                 (PublicKey, SecretKey,
+import           Auth.Biscuit.Crypto                 (Algorithm (..), PublicKey,
+                                                      SecretKey, pkAlgorithm,
                                                       Signature, SignedBlock,
                                                       getSignatureProof,
                                                       sigBytes,
@@ -274,9 +279,14 @@ mkBiscuit = mkBiscuitWith Nothing
 -- | Create a new biscuit with the provided authority block and root key id. Such a biscuit is 'Open' to
 -- further attenuation.
 mkBiscuitWith :: Maybe Int -> SecretKey -> Block -> IO (Biscuit Open Verified)
-mkBiscuitWith rootKeyId sk authority = do
+mkBiscuitWith = mkBiscuitWithAlgorithm Ed25519
+
+-- | Create a new biscuit with the provided authority block and root key id. The next key
+-- (used to sign the next block) uses the provided signature algorithm.
+mkBiscuitWithAlgorithm :: Algorithm -> Maybe Int -> SecretKey -> Block -> IO (Biscuit Open Verified)
+mkBiscuitWithAlgorithm nextAlg rootKeyId sk authority = do
   let ((authoritySymbols, authorityVersion), authoritySerialized) = PB.encodeBlock <$> blockToPb False newSymbolTable authority
-  (signedBlock, nextSk) <- signAuthority sk (authoritySerialized, authorityVersion)
+  (signedBlock, nextSk) <- signAuthority nextAlg sk (authoritySerialized, authorityVersion)
   pure Biscuit { rootKeyId
                , authority = toParsedSignedBlock authority signedBlock
                , blocks = []
@@ -290,11 +300,19 @@ mkBiscuitWith rootKeyId sk authority = do
 addBlock :: Block
          -> Biscuit Open check
          -> IO (Biscuit Open check)
-addBlock block b@Biscuit{..} = do
+addBlock = addBlockWithAlgorithm Ed25519
+
+-- | Add a block to an existing biscuit. The next key (used to sign the next block)
+-- uses the provided signature algorithm.
+addBlockWithAlgorithm :: Algorithm
+                      -> Block
+                      -> Biscuit Open check
+                      -> IO (Biscuit Open check)
+addBlockWithAlgorithm nextAlg block b@Biscuit{..} = do
   let ((blockSymbols, version), blockSerialized) = PB.encodeBlock <$> blockToPb False symbols block
       Open sk = proof
       (_, prevSig, _, _,_) = NE.last $ authority :| blocks
-  (signedBlock, nextSk) <- signAttenuationBlock sk prevSig (blockSerialized, version) Nothing
+  (signedBlock, nextSk) <- signAttenuationBlock nextAlg sk prevSig (blockSerialized, version) Nothing
   pure $ b { blocks = blocks <> [toParsedSignedBlock block signedBlock]
            , symbols = addFromBlock symbols blockSymbols
            , proof = Open nextSk
@@ -307,12 +325,21 @@ addSignedBlock :: SecretKey
                -> Block
                -> Biscuit Open check
                -> IO (Biscuit Open check)
-addSignedBlock eSk block b@Biscuit{..} = do
+addSignedBlock = addSignedBlockWithAlgorithm Ed25519
+
+-- | Directly append a third-party block to a token. The next key (used to sign the
+-- next block) uses the provided signature algorithm.
+addSignedBlockWithAlgorithm :: Algorithm
+                            -> SecretKey
+                            -> Block
+                            -> Biscuit Open check
+                            -> IO (Biscuit Open check)
+addSignedBlockWithAlgorithm nextAlg eSk block b@Biscuit{..} = do
   let ((_, version), blockSerialized) = PB.encodeBlock <$> blockToPb True newSymbolTable block
       lastBlock = NE.last (authority :| blocks)
       (_, prevSig, _, _, _) = lastBlock
       Open sk = proof
-  (signedBlock, nextSk) <- signExternalBlock sk prevSig (blockSerialized, version) eSk
+  (signedBlock, nextSk) <- signExternalBlock nextAlg sk prevSig (blockSerialized, version) eSk
   pure $ b { blocks = blocks <> [toParsedSignedBlock block signedBlock]
            , proof = Open nextSk
            }
@@ -347,7 +374,12 @@ mkThirdPartyBlockReq Biscuit{authority,blocks} =
 
 -- | Given a base64-encoded third-party block, append it to a token.
 applyThirdPartyBlock :: Biscuit Open check -> ByteString -> Either String (IO (Biscuit Open check))
-applyThirdPartyBlock b@Biscuit{..} contents = do
+applyThirdPartyBlock = applyThirdPartyBlockWithAlgorithm Ed25519
+
+-- | Given a base64-encoded third-party block, append it to a token. The next key (used
+-- to sign the next block) uses the provided signature algorithm.
+applyThirdPartyBlockWithAlgorithm :: Algorithm -> Biscuit Open check -> ByteString -> Either String (IO (Biscuit Open check))
+applyThirdPartyBlockWithAlgorithm nextAlg b@Biscuit{..} contents = do
   (payload, eSig, ePk) <- pbToThirdPartyBlockContents =<< PB.decodeThirdPartyBlockContents contents
   let Open sk = proof
       addESig (a,b',c,_, d) = (a,b',c, Just (eSig, ePk), d)
@@ -357,7 +389,7 @@ applyThirdPartyBlock b@Biscuit{..} contents = do
   unless (verifyExternalSigV1 prevSig (payload, eSig, ePk)) $
     Left "Invalid 3rd party signature"
   pure $ do
-    (signedBlock, nextSk) <- signAttenuationBlock sk prevSig (payload, 3) (Just (eSig, ePk))
+    (signedBlock, nextSk) <- signAttenuationBlock nextAlg sk prevSig (payload, 3) (Just (eSig, ePk))
     pure $ b { blocks = blocks <> [toParsedSignedBlock block (addESig signedBlock)]
              , proof = Open nextSk
              , symbols = newSymbols
@@ -429,7 +461,8 @@ parseBiscuitWrapper bs = do
   let rootKeyId = fromEnum <$> PB.getField (PB.rootKeyId blockList)
   signedAuthority <- first (InvalidProtobuf True) $ pbToSignedBlock $ PB.getField $ PB.authority blockList
   signedBlocks    <- first (InvalidProtobuf True) $ traverse pbToSignedBlock $ PB.getField $ PB.blocks blockList
-  proof         <- first (InvalidProtobuf True) $ pbToProof $ PB.getField $ PB.proof blockList
+  let (_, _, lastPk, _, _) = NE.last $ signedAuthority :| signedBlocks
+  proof         <- first (InvalidProtobuf True) $ pbToProof (pkAlgorithm lastPk) $ PB.getField $ PB.proof blockList
 
   pure $ BiscuitWrapper
     { wAuthority = signedAuthority

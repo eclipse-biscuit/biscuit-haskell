@@ -57,7 +57,7 @@ main = do
           runC port (call4 e4) `shouldReturn` Right 42
 
 appSecretKey :: SecretKey
-appSecretKey = fromJust . parseSecretKeyHex $ "c2b7507af4f849fd028d0f7e90b04a4e74d9727b358fca18b65beffd86c47209"
+appSecretKey = fromJust . parseSecretKeyHex $ "ed25519-private/c2b7507af4f849fd028d0f7e90b04a4e74d9727b358fca18b65beffd86c47209"
 
 toText :: BiscuitProof p => Biscuit p Verified -> Text
 toText = decodeUtf8 . serializeB64

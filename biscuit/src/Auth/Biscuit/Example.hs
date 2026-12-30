@@ -18,10 +18,10 @@ import           Data.Time       (getCurrentTime)
 import           Auth.Biscuit
 
 privateKey' :: SecretKey
-privateKey' = fromMaybe (error "Error parsing private key") $ parseSecretKeyHex "a2c4ead323536b925f3488ee83e0888b79c2761405ca7c0c9a018c7c1905eecc"
+privateKey' = fromMaybe (error "Error parsing private key") $ parseSecretKeyHex "ed25519-private/a2c4ead323536b925f3488ee83e0888b79c2761405ca7c0c9a018c7c1905eecc"
 
 publicKey' :: PublicKey
-publicKey' = fromMaybe (error "Error parsing public key") $ parsePublicKeyHex "24afd8171d2c0107ec6d5656aa36f8409184c2567649e0a7f66e629cc3dbfd70"
+publicKey' = fromMaybe (error "Error parsing public key") $ parsePublicKeyHex "ed25519/24afd8171d2c0107ec6d5656aa36f8409184c2567649e0a7f66e629cc3dbfd70"
 
 creation :: IO ByteString
 creation = do

@@ -27,7 +27,8 @@ To make sure a biscuit token is valid, two checks have to take place:
 - a datalog check making sure the token is authorized for the given context
 
 ```haskell
--- public keys are typically serialized as hex-encoded strings.
+-- public keys are typically serialized as hex-encoded strings, prefixed
+-- with the signature algorithm (eg. `ed25519/<hex>` or `secp256r1/<hex>`).
 -- In most cases they will be read from a config file or an environment
 -- variable
 publicKey' :: PublicKey
@@ -65,7 +66,8 @@ verification serialized = do
 Biscuit tokens are created from a secret key, and can be attenuated without it.
 
 ```haskell
--- secret keys are typically serialized as hex-encoded strings.
+-- secret keys are typically serialized as hex-encoded strings, prefixed
+-- with the signature algorithm (eg. `ed25519-private/<hex>`).
 -- In most cases they will be read from a config file or an environment
 -- variable (env vars or another secret management system are favored,
 -- since the secret key is sensitive information).

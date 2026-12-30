@@ -19,8 +19,8 @@
 module Auth.Biscuit.Datalog.Parser
   where
 
-import           Auth.Biscuit.Crypto            (PublicKey,
-                                                 readEd25519PublicKey)
+import           Auth.Biscuit.Crypto            (Algorithm (..), PublicKey,
+                                                 readPublicKey)
 import           Auth.Biscuit.Datalog.AST
 import           Auth.Biscuit.Utils             (decodeHex)
 import           Control.Monad                  (join)
@@ -221,11 +221,16 @@ hexParser = do
 
 publicKeyParser :: Parser PublicKey
 publicKeyParser = do
-  (sp, hexStr) <- getSpan $ C8.pack <$> (chunk "ed25519/" *> some C.hexDigitChar)
-  case decodeHex hexStr of
-    Left e -> registerError (InvalidPublicKey e) sp
-    Right bs -> case readEd25519PublicKey bs of
-      Nothing -> registerError (InvalidPublicKey "Invalid ed25519 public key") sp
+  let algParser = choice [ Just Ed25519   <$ chunk "ed25519/"
+                         , Just Secp256r1 <$ chunk "secp256r1/"
+                         , Nothing        <$ chunk "secp384r1/"
+                         ]
+  (sp, (mAlg, hexStr)) <- getSpan $ (,) <$> algParser <*> (C8.pack <$> some C.hexDigitChar)
+  case (mAlg, decodeHex hexStr) of
+    (Nothing, _) -> registerError (InvalidPublicKey "Unsupported algorithm: secp384r1") sp
+    (_, Left e) -> registerError (InvalidPublicKey e) sp
+    (Just alg, Right bs) -> case readPublicKey alg bs of
+      Nothing -> registerError (InvalidPublicKey "Invalid public key") sp
       Just pk -> pure pk
 
 rfc3339DateParser :: Parser UTCTime
@@ -424,7 +429,7 @@ scopeParser inAuthorizer = (<?> "scope annotation") $ do
                                     , Previous      <$  chunk "previous"
                                     , BlockId       <$>
                                        choice [ PkSlice <$> haskellVariableParser <?> "parameter (eg. {paramName})"
-                                              , Pk <$> publicKeyParser <?> "public key (eg. ed25519/00ff99)"
+                                              , Pk <$> publicKeyParser <?> "public key (eg. ed25519/00ff99 or secp256r1/00ff99)"
                                               ]
                                     ]
         if inAuthorizer && s == Previous
